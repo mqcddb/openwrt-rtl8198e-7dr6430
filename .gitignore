@@ -1,0 +1,32 @@
+# 编译产物 / 本地临时文件
+build/
+bin/
+tmp/
+staging/
+dl/
+feeds/
+*.o
+*.ko
+*.dtb
+*.dtbo
+*.itb
+*.bin
+*.ubi
+*.img
+*.log
+*.bak
+*.orig
+*.rej
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+
+# 备份与私密数据（固件备份、校准数据不要入库）
+backup/
+caldata/
+radio.bin
+default-mac
+full_nand.bin
+uboot-env*.bin

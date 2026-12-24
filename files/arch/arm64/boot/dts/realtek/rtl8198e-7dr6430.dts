@@ -1,0 +1,593 @@
+// 路径: target/linux/rtl8198e/files/arch/arm64/boot/dts/realtek/rtl8198e-7dr6430.dts
+//
+// TP-Link TL-7DR6430 / BE6430 (RTL8198E "Elnath", 2x Cortex-A55 + 3x RISC-V PE)
+//
+// 寄存器来源（2026-12-24 核验）：
+//   [GPL-GP3000] github.com/jameywine/GPL-for-GP3000
+//     linux-5.10.x/arch/arm64/boot/dts/realtek/rtl9607F-soc_asic.dtsi
+//     linux-5.10.x/arch/arm64/boot/dts/realtek/rtl9607F-soc-clks.dtsi
+//     linux-5.10.x/arch/arm64/boot/dts/realtek/rtl9607F-spinand.dtsi
+//     —— Cudy GP3000，RTL9607F / CA8277C "Taurus" (JTAG ID 0x6706)
+//   [AX10V3] OpenWrt 论坛 TP-Link Archer AX10/AX1500 V3 开发帖
+//     —— 128MB ESMT F50L1G41LB SPI-NAND 分区布局（同容量同厂，待 7DR6430 bootlog 复核）
+//
+// 关键差异警告：RTL9607F (Taurus 0x6706) 与 RTL8198E (Elnath 0x6900)
+// 基础外设（UART/GPIO/QSPI/PCIe/WDT/OTP/USB）寄存器一致；
+// 网络引擎的 QM 表、NI_HV/MCE、ARB 表偏移存在变动（retake 在 Aidata WR854GVR 实测结论）。
+// 因此 ethernet@cortina,ni-interface 的 reg 列表与中断号属"待复核"项，
+// 必须用 7DR6430 的 TTL bootlog / GPL 包核对后才能在真机启用。
+// 中断号 (interrupts = <GIC_SPI ...>) 在公开抓取中被过滤，见 ref/elnath-registers.md。
+
+/dts-v1/;
+
+/ {
+	model = "TP-Link TL-7DR6430 (BE6430)";
+	compatible = "tplink,7dr6430", "realtek,rtl8198e";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	chosen {
+		bootargs = "console=ttyS0,115200 rootfstype=ubifs root=ubi0:rootfs";
+	};
+
+	cpus {
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55", "arm,armv8";
+			reg = <0x0 0x0>;
+			enable-method = "psci";
+			clocks = <&cpu_daemon_clk>;
+			clock-names = "cpu";
+			clock-latency = <300000>;
+			operating-points = <1200000 1000000>, <1100000 1000000>,
+			                   <1000000 1000000>, <800000 1000000>,
+			                   <600000 1000000>, <500000 1000000>;
+			#cooling-cells = <2>;
+		};
+
+		cpu1: cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55", "arm,armv8";
+			reg = <0x0 0x100>;
+			enable-method = "psci";
+			clocks = <&cpu_daemon_clk>;
+			clock-names = "cpu";
+			clock-latency = <300000>;
+			operating-points = <1200000 1000000>, <1100000 1000000>,
+			                   <1000000 1000000>, <800000 1000000>,
+			                   <700000 1000000>, <600000 1000000>,
+			                   <500000 1000000>;
+			#cooling-cells = <2>;
+		};
+
+		cpu-map {
+			cluster0 {
+				core0 { cpu = <&cpu0>; };
+				core1 { cpu = <&cpu1>; };
+			};
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "smc";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x20000000>; /* 512MB DDR3，基址 0x0 见 GPL-GP3000 */
+	};
+
+	/* [GPL-GP3000] rtl9607F-soc-clks.dtsi: realtek,rtl9607f-soc-clks @ 0xf4320000 size 0x280 */
+	soc_clks: clock-controller@f4320000 {
+		compatible = "realtek,rtl9607f-soc-clks";
+		reg = <0x0 0xf4320000 0x0 0x280>;
+		#clock-cells = <0>;
+
+		pll_ref_clk: pll_ref {
+			compatible = "realtek,rtl9607f-pll-ref-clk";
+			#clock-cells = <0>;
+			clock-accuracy = <10000>; /* 外部 25MHz/40MHz 晶振，由 STRAP 决定 */
+		};
+		pll_cpll_clk: pll_cpll {
+			compatible = "realtek,rtl9607f-pll-cpll-clk";
+			#clock-cells = <0>;
+			clocks = <&pll_ref_clk>;
+		};
+		cpu_daemon_clk: cpu_daemon {
+			compatible = "realtek,rtl9607f-cpu-daemon-clk";
+			#clock-cells = <0>;
+			clocks = <&pll_ref_clk>, <&pll_cpll_clk>;
+		};
+		pe_daemon_clk: pe_daemon {
+			compatible = "realtek,rtl9607f-pe-daemon-clk";
+			#clock-cells = <0>;
+			clocks = <&pll_ref_clk>;
+		};
+	};
+
+	apb_pclk: g3_apb_pclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <125000000>; /* [GPL-GP3000] rtl9607F-soc_asic.dtsi */
+	};
+
+	gic: interrupt-controller@4f8000000 {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <3>;
+		interrupt-controller;
+		#redistributor-regions = <1>;
+		reg = <0x00000004 0xf8000000 0 0x10000>,
+		      <0x00000004 0xf8040000 0 0x80000>;
+		interrupts = <1 9 4>; /* PPI 9: GIC maintenance */
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupt-parent = <&gic>;
+		interrupts = <1 13 0xff08>, <1 14 0xff08>,
+		             <1 11 0xff08>, <1 10 0xff08>;
+	};
+
+	thermal: thermal@0xf4320294 {
+		compatible = "cortina,thermal-sensor";
+		reg = <0x0 0xf4320294 0x0 0x10>;
+		tms-reg-a = <0x07f80000>;
+		tms-reg-b = <0x00374000>;
+		#thermal-sensor-cells = <0>;
+		deviation = <2000>;
+		status = "okay";
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		ddr_cache_reserved: ddr_cache_buffer@0x0bc48000 {
+			reg = <0x0 0x0bc48000 0x0 0x00020000>;
+		};
+		ddr_noncache_reserved: ddr_noncache_buffer@0x09000000 {
+			reg = <0x0 0x09000000 0x0 0x014d4000>;
+		};
+		tz_pool: tz_buffer@0x0ffe0000 {
+			reg = <0x0 0x0ffe0000 0x0 0x20000>; /* 128KB BL31 */
+			no-map;
+		};
+		pe0_mem: pe0_mem@0x0e400000 {
+			reg = <0x0 0x0e400000 0x0 0x400000>; /* 4MB */
+			no-map;
+		};
+		pe1_mem: pe1_mem@0x0e800000 {
+			reg = <0x0 0x0e800000 0x0 0x400000>; /* 4MB */
+			no-map;
+		};
+		pe2_mem: pe2_mem@0x0ec00000 {
+			reg = <0x0 0x0ec00000 0x0 0x400000>; /* 4MB */
+			no-map;
+		};
+	};
+
+	/* 复位控制器：[GPL-GP3000] rtl9607F-soc_asic.dtsi */
+	block_rst: reset-controller@0xf43200a0 {
+		compatible = "cortina,rst-mgr";
+		reg = <0x0 0xf43200a0 0x0 0x04>;
+		#reset-cells = <1>;
+	};
+	block_ext_rst: reset-controller@0xf43200a4 {
+		compatible = "cortina,rst-mgr";
+		reg = <0x0 0xf43200a4 0x0 0x04>;
+		#reset-cells = <1>;
+	};
+	pon_rst: reset-controller@0xf432009c {
+		compatible = "cortina,rst-mgr";
+		reg = <0x0 0xf432009c 0x0 0x04>;
+		#reset-cells = <1>;
+	};
+	dphy_rst: reset-controller@0xf43200a8 {
+		compatible = "cortina,rst-mgr";
+		reg = <0x0 0xf43200a8 0x0 0x04>;
+		#reset-cells = <1>;
+	};
+
+	/* 外设中断控制器：中断号待从 GPL 原文件补齐 */
+	per_ictl: per_ictl@0xf4329004 {
+		compatible = "realtek,elnath-per-ictl";
+		reg = <0x0 0xf4329004 0x0 0x10>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO: GIC SPI from GPL */
+		export-irq;
+	};
+	ne_ictl: ne_ictl@0xf4320194 {
+		compatible = "cortina,per-ictl";
+		reg = <0x0 0xf4320194 0x0 0x10>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO: GIC SPI from GPL */
+	};
+	dma_lso_ictl: dma_lso_ictl@0xf7001e00 {
+		compatible = "cortina,per-ictl";
+		reg = <0x0 0xf7001e00 0x0 0x08>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO */
+	};
+	dma_ssp_ictl0: dma_ssp_ictl@f7001e08 {
+		compatible = "cortina,per-ictl";
+		reg = <0x0 0xf7001e08 0x0 0x08>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO */
+	};
+
+	/* [GPL-GP3000] pinctrl: 0xf4320428 + 0xf4320130, rtk,elnath-pinctrl */
+	pinctrl: pinctrl@0xf4320428 {
+		compatible = "rtk,elnath-pinctrl";
+		reg = <0x0 0xf4320428 0x0 0x0c>,
+		      <0x0 0xf4320130 0x0 0x14>;
+	};
+
+	/* [GPL-GP3000] GPIO: 0xf4329300 (PER_GPIO0_CFG) + 0xf4320130 (GLOBAL_GPIO_MUX_0) */
+	gpio-controller@0xf4329300 {
+		compatible = "cortina,ca77xx-gpio";
+		reg = <0x0 0xf4329300 0x0 0xb4>,
+		      <0x0 0xf4320130 0x0 0x14>;
+		id = <0>;
+		gpio0: bank@0 {
+			gpio-controller;
+			interrupt-controller;
+			reg = <0>;
+			ngpios = <16>;
+			#gpio-cells = <2>;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&per_ictl>;
+			interrupts = <0 0 4>; /* TODO */
+			gpio-ranges = <&pinctrl 0 0 32>;
+		};
+		gpio1: bank@1 {
+			gpio-controller;
+			interrupt-controller;
+			reg = <1>;
+			ngpios = <17>;
+			#gpio-cells = <2>;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&per_ictl>;
+			interrupts = <0 0 4>; /* TODO */
+			gpio-ranges = <&pinctrl 0 32 32>;
+		};
+		gpio2: bank@2 {
+			gpio-controller;
+			interrupt-controller;
+			reg = <2>;
+			ngpios = <12>;
+			#gpio-cells = <2>;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&per_ictl>;
+			gpio-ranges = <&pinctrl 0 64 32>;
+		};
+		gpio3: bank@3 {
+			gpio-controller;
+			interrupt-controller;
+			reg = <3>;
+			ngpios = <25>;
+			#gpio-cells = <2>;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&per_ictl>;
+			gpio-ranges = <&pinctrl 0 96 32>;
+		};
+		gpio4: bank@4 {
+			gpio-controller;
+			interrupt-controller;
+			reg = <4>;
+			ngpios = <17>;
+			#gpio-cells = <2>;
+			#interrupt-cells = <2>;
+			interrupt-parent = <&per_ictl>;
+			gpio-ranges = <&pinctrl 0 128 32>;
+		};
+	};
+
+	/* 串口：[GPL-GP3000] cortina,serial，APB 125MHz */
+	uart0: uart@0xf43291c0 {
+		device_type = "serial";
+		compatible = "cortina,serial";
+		reg = <0x0 0xf43291c0 0x0 0x30>;
+		clocks = <&apb_pclk>;
+		interrupts = <0 0 4>; /* TODO: GIC SPI from GPL */
+		wakeup-source;
+		status = "okay";
+	};
+	uart1: uart@0xf43291f0 {
+		device_type = "serial";
+		compatible = "cortina,serial";
+		reg = <0x0 0xf43291f0 0x0 0x30>;
+		clocks = <&apb_pclk>;
+		interrupts = <0 0 4>; /* TODO */
+		status = "disabled";
+	};
+	uart2: uart@0xf4329800 {
+		compatible = "ns16550a";
+		reg = <0x0 0xf4329800 0x0 0x40>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO */
+		clock-frequency = <100000000>;
+		reg-shift = <2>;
+		reg-io-width = <4>;
+		status = "disabled";
+	};
+
+	/* [GPL-GP3000] rtl9607F-spinand.dtsi: qspi @ 0xf4324000, cortina,ca-qspi */
+	qspi: sf-ctrl@f4324000 {
+		compatible = "cortina,ca-qspi";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		reg = <0x00000004 0xf4324000 0x0 0x50>;
+		reg-names = "qspi-base";
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <1>;
+
+		flash@0 {
+			compatible = "spi-nand";
+			reg = <0x0 0x0 0x0 0x0>; /* CS0 */
+			/* DS35Q1GB-IB, 128MB, 2K 页 / 64B OOB / 128KiB 擦除块 */
+
+			partitions {
+				compatible = "fixed-partitions";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				/* [AX10V3] TP-Link 128MB SPI-NAND 同族布局，7DR6430 须以 bootlog / mtd list 复核 */
+				partition@0 {
+					label = "boot";
+					reg = <0x00000000 0x00100000>; /* 1MiB: BL1 + TF-A + U-Boot */
+					read-only;
+				};
+				partition@100000 {
+					label = "env";
+					reg = <0x00100000 0x00100000>; /* 1MiB: U-Boot env */
+					read-only;
+				};
+				partition@200000 {
+					label = "ubi_device";
+					reg = <0x00200000 0x03300000>; /* 51MiB: 系统 A */
+				};
+				partition@3500000 {
+					label = "ubi_device_1";
+					reg = <0x03500000 0x03300000>; /* 51MiB: 系统 B */
+				};
+				partition@6800000 {
+					label = "userconfig";
+					reg = <0x06800000 0x00800000>; /* 8MiB: 用户配置 */
+				};
+				partition@7000000 {
+					label = "tp_data";
+					reg = <0x07000000 0x00800000>; /* 8MiB: radio.bin/MAC/device-id/pin */
+					read-only;
+				};
+				partition@7800000 {
+					label = "paniclog";
+					reg = <0x07800000 0x00400000>; /* 4MiB */
+				};
+				partition@7c00000 {
+					label = "defaults";
+					reg = <0x07c00000 0x00400000>; /* 4MiB */
+					read-only;
+				};
+			};
+		};
+	};
+
+	/* [GPL-GP3000] Network Engine (NI) 基址 0x4f4300000；Elnath 偏移须复核 */
+	ethernet: ethernet@f4300000 {
+		compatible = "cortina,ni-interface";
+		reg = <0x00000004 0xf4300000 0x0 0x10000>,   /* HV NE(APB0) */
+		      <0x00000004 0xf4320194 0x0 0x10>,     /* Global NE Interrupt */
+		      <0x00000004 0xf4329128 0x0 0x48>,     /* MDIO */
+		      <0x00000000 0xf4500000 0x0 0x2000>,   /* XRAM */
+		      <0x00000004 0xf7001000 0x0 0x1000>,   /* DMA LSO */
+		      <0x00000000 0x80000000 0x0 0x2c000>,  /* SRAM */
+		      <0x00000000 0x0bc48000 0x0 0x00020000>, /* DDR coherent */
+		      <0x00000001 0x09000000 0x0 0x014d4000>, /* DDR noncache */
+		      <0x00000004 0xf5500000 0x0 0xc000>,   /* PON */
+		      <0x00000004 0xf4320000 0x0 0x1000>,   /* PON GLB */
+		      <0x00000004 0xf432d000 0x0 0x20b8>,   /* AXI reorder */
+		      <0x00000004 0xf4600000 0x0 0x100000>, /* RTL8211 PHY regs */
+		      <0x00000004 0xf4330000 0x0 0x10000>,  /* SDS */
+		      <0x00000004 0xf4700000 0x0 0x100>,    /* GPHY wrapper */
+		      <0x00000000 0x90301000 0x0 0x2000>,   /* LDMA */
+		      <0x00000000 0x90300800 0x0 0xb8>,     /* FBM GLB */
+		      <0x00000000 0x90300900 0x0 0x10>,     /* FBM AXI */
+		      <0x00000000 0x90300a00 0x0 0xec>,     /* FBM CPU */
+		      <0x00000000 0x90300b00 0x0 0x3c4>;    /* FBM POOL */
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>, <0 0 4>, <0 0 4>, <0 0 4>, /* TODO: 16 路 GIC SPI */
+		             <0 0 4>, <0 0 4>, <0 0 4>, <0 0 4>,
+		             <0 0 4>, <0 0 4>, <0 0 4>, <0 0 4>,
+		             <0 0 4>, <0 0 4>, <0 0 4>, <0 0 4>;
+		resets = <&block_rst 0>, <&block_rst 1>, <&block_rst 2>,
+		         <&block_rst 3>, <&block_rst 4>, <&block_rst 5>;
+		reset-names = "ni_reset", "l2fe_reset", "l2tm_reset",
+		              "l3fe_reset", "sdram_reset", "tqm_reset";
+		memory-region = <&ddr_cache_reserved>, <&ddr_noncache_reserved>;
+		status = "okay";
+
+		eth0: ethernet@0 {
+			local-mac-address = [ 00 00 00 00 00 00 ]; /* 从 tp_data 读取 */
+		};
+		eth1: ethernet@1 {
+			local-mac-address = [ 00 00 00 00 00 00 ];
+		};
+	};
+
+	switchdev: switchdev@0 {
+		compatible = "realtek,switchdev";
+		ethernet-ports {
+			rtksw_port0: port@0 {
+				id = <0>;
+				label = "port0";
+				netdev-name = "eth0.2";
+			};
+			rtksw_port1: port@1 {
+				id = <7>;
+				label = "port7";
+				netdev-name = "nas0";
+			};
+		};
+	};
+
+	/* [GPL-GP3000] 其余外设真实寄存器 */
+	otp: otp@0xfff80300 {
+		compatible = "cortina,cortina-otp";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		reg = <0x0 0xfff80300 0x0 0x100>;
+		ngroups = <256>;
+		redundant;
+		uuid: uuid@0xb4 { reg = <0xb4 0x4>; };
+		hvsid: hvsid@0xb8 { reg = <0xb8 0x4>; };
+		phy_param: param@0xc0 { reg = <0xc0 0x4>; };
+		phy_patch: patch@0xc4 { reg = <0xc4 0x10>; };
+		phy_calibration: calib@0xd4 { reg = <0xd4 0x20>; };
+	};
+
+	wdt: wdt@0xf432902c {
+		compatible = "cortina,wdt";
+		reg = <0x0 0xf432902c 0x0 0x30>,
+		      <0x0 0xf43200c8 0x0 0x04>,
+		      <0x0 0xf43203c8 0x0 0x04>;
+		interrupt-parent = <&per_ictl>;
+		interrupts = <0 0 4>; /* TODO */
+		clocks = <&apb_pclk>;
+		reset-on-timeout;
+		delay-reset = <134>;
+	};
+
+	spi0: spi@0xf43290e8 {
+		compatible = "realtek,rtl_v2-spi", "cortina,ca77xx-spi";
+		reg = <0x0 0xf43290e8 0x0 0x40>;
+		interrupt-parent = <&per_ictl>;
+		interrupts = <0 0 4>; /* TODO */
+		clocks = <&apb_pclk>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c0: i2c@0xf4329170 {
+		compatible = "cortina,ca77xx-i2c";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg = <0x0 0xf4329170 0x0 0x28>;
+		interrupt-parent = <&per_ictl>;
+		interrupts = <0 0 4>; /* TODO */
+		clocks = <&apb_pclk>;
+		status = "disabled";
+	};
+	i2c1: i2c@0xf4329198 {
+		compatible = "cortina,ca77xx-i2c";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg = <0x0 0xf4329198 0x0 0x28>;
+		interrupt-parent = <&per_ictl>;
+		interrupts = <0 0 4>; /* TODO */
+		clocks = <&apb_pclk>;
+		status = "disabled";
+	};
+
+	/* PCIe0: 2-lane (5G Wi-Fi RTL8934TR 推测挂载点，待实测确认) */
+	pcie0: pcie@0xf4325000 {
+		compatible = "cortina,venus-pcie";
+		reg = <0x0 0xf4325000 0x0 0x00000400>,
+		      <0x0 0xa0000000 0x0 0x00001000>,
+		      <0x0 0xa0001000 0x0 0x00002000>,
+		      <0x0 0xa0300000 0x0 0x00100000>,
+		      <0x0 0xf4333000 0x0 0x00002000>;
+		reg-names = "glbl_regs", "rc_dbi", "config", "iatu", "serdes_phy";
+		#address-cells = <3>;
+		#size-cells = <2>;
+		device_type = "pci";
+		bus-range = <0x0 0xff>;
+		ranges = <0x81000000 0 0 0 0xa0003000 0 0x00010000,
+		          0x82000000 0 0xa0400000 0 0xa0400000 0 0x0fc00000>;
+		num-lanes = <2>;
+		clocks = <&apb_pclk>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>, <0 0 4>; /* TODO */
+		status = "okay";
+	};
+
+	/* PCIe2: 1-lane (2.4G Wi-Fi RTL8192XBR 推测挂载点，待实测确认) */
+	pcie2: pcie@0xf4327000 {
+		compatible = "cortina,venus-pcie";
+		reg = <0x0 0xf4327000 0x0 0x00000400>,
+		      <0x0 0xc0000000 0x0 0x00001000>,
+		      <0x0 0xc0001000 0x0 0x00002000>,
+		      <0x0 0xc0300000 0x0 0x00100000>,
+		      <0x0 0xf4337000 0x0 0x00001000>;
+		reg-names = "glbl_regs", "rc_dbi", "config", "iatu", "serdes_phy";
+		#address-cells = <3>;
+		#size-cells = <2>;
+		device_type = "pci";
+		bus-range = <0x0 0xff>;
+		num-lanes = <1>;
+		clocks = <&apb_pclk>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>, <0 0 4>; /* TODO */
+		status = "okay";
+	};
+
+	usb_hsphy: usbphy@0xf432b020 {
+		compatible = "realtek,elnath-usb2phy";
+		reg = <0x0 0xf432b020 0x0 0x18>;
+		reg-names = "u2host_reg";
+		resets = <&block_rst 0>, <&block_ext_rst 0>; /* TODO: USB_RESET / USB2_PORT1_RESET */
+		reset-names = "usbcore_reset", "usb2port1_reset";
+		portmask = <0x3>;
+	};
+	usb_ssphy: usbphy@0xf432b000 {
+		compatible = "realtek,elnath-usb3phy";
+		reg = <0x0 0xf432b000 0x0 0x20>,
+		      <0x0 0xf432b04c 0x0 0x10>,
+		      <0x0 0xf4337000 0x0 0x1000>,
+		      <0x0 0xf4338000 0x0 0x1000>;
+		reg-names = "u3host_reg", "u3ext_reg", "s2usbphy_u3port", "s3usbphy_u3port";
+		phymask = <0x2>;
+	};
+	usb3: usb3-xhci@f0200000 {
+		compatible = "snps,dwc3";
+		dr_mode = "host";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		reg = <0x0 0xf0200000 0x0 0x80000>;
+		reg-names = "usb3-xhci-reg";
+		ranges;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO */
+		usb-phy = <&usb_hsphy>, <&usb_ssphy>;
+		status = "disabled";
+	};
+
+	crypto: crypto@90500000 {
+		compatible = "realtek,8277c-crypto";
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO */
+		reg = <0x0 0x90500000 0x0 0x1d00>,
+		      <0x0 0x9030305c 0x0 0x4>;
+		status = "disabled";
+	};
+	trng: trng@90600200 {
+		compatible = "realtek,trng";
+		reg = <0x0 0x90600200 0x0 0x68>;
+		interrupt-parent = <&gic>;
+		interrupts = <0 0 4>; /* TODO */
+		status = "disabled";
+	};
+};

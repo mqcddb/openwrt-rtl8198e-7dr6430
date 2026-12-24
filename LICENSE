@@ -1,0 +1,12 @@
+SPDX-License-Identifier: GPL-2.0-only
+
+本仓库中的设备树、寄存器定义与驱动移植线索整理自以下 GPL-2.0 授权资料：
+
+- jameywine/GPL-for-GP3000 — https://github.com/jameywine/GPL-for-GP3000
+  (linux-5.10.x/arch/arm64/boot/dts/realtek/rtl9607F-*.dtsi)
+- Cortina-Access / Realtek GPL 内核源码 (rtl9607F / CA8277C / Elnath)
+
+OpenWrt 项目许可：GPL-2.0-only；详见 https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+
+原创的脚本、说明文档与板级 DTS 组织同样以 GPL-2.0-only 发布。
+本工程不含任何 Realtek 闭源固件 blob 或原厂校准数据。

@@ -1,0 +1,16 @@
+# 路径: target/linux/rtl8198e/base-files/etc/board.d/02_network
+. /lib/functions/system.sh
+. /lib/functions/uci-defaults.sh
+
+board_config_update
+
+case "$(board_name)" in
+tplink,7dr6430)
+	# 1×2.5G WAN + 3×1G LAN；实际 DSA 端口名须以后续实测为准
+	# 参考: Elnath 平台已验证 cortina,ni-interface + DSA 4×LAN + GPHY phylink
+	ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
+	;;
+esac
+
+board_config_flush
+exit 0
